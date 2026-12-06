@@ -20,6 +20,10 @@ interface TransactionFormDialogInternals {
   paidVisible(): boolean;
   paid(): boolean;
   onPaidChange(paid: boolean): void;
+  addToQueue(): void;
+  removeFromQueue(key: number): void;
+  queue(): readonly { key: number; request: { description: string } }[];
+  submitLabel(): string;
 }
 
 describe('TransactionFormDialog', () => {
@@ -249,6 +253,79 @@ describe('TransactionFormDialog', () => {
       const req = http.expectOne(`${environment.apiUrl}/transactions`);
 
       expect(req.request.body.paid).toBeUndefined();
+    });
+  });
+
+  describe('batch mode', () => {
+    it('keeps the shared fields and clears amount and description after adding a row', () => {
+      fill({ kind: 'CARD_CHARGE', creditCardId: CARD, description: 'Coffee' });
+      form.addToQueue();
+
+      expect(form.queue()).toHaveLength(1);
+      expect(form.f.amount().value()).toBeNull();
+      expect(form.f.description().value()).toBe('');
+      expect(form.f.creditCardId().value()).toBe(CARD);
+      expect(form.f.categoryId().value()).toBe(CATEGORY);
+      expect(form.f.transactionDate().value()).toBe('2026-08-03');
+      http.expectNone(`${environment.apiUrl}/transactions`);
+    });
+
+    it('does not queue an invalid row', () => {
+      fill({ kind: 'CARD_CHARGE', creditCardId: CARD, amount: null });
+      form.addToQueue();
+
+      expect(form.queue()).toHaveLength(0);
+    });
+
+    it('posts the queue plus the row still in the form as one batch', () => {
+      fill({ kind: 'CARD_CHARGE', creditCardId: CARD, description: 'Coffee' });
+      form.addToQueue();
+      form.f.amount().value.set(48.9);
+      form.f.description().value.set('Lunch');
+      fixture.detectChanges();
+
+      expect(form.submitLabel()).toContain('2');
+      form.onSubmit();
+
+      const req = http.expectOne(`${environment.apiUrl}/transactions/batch`);
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body.transactions).toHaveLength(2);
+      expect(req.request.body.transactions[0]).toMatchObject({
+        kind: 'CARD_CHARGE',
+        creditCardId: CARD,
+        amount: 120,
+        description: 'Coffee',
+      });
+      expect(req.request.body.transactions[1]).toMatchObject({
+        creditCardId: CARD,
+        categoryId: CATEGORY,
+        amount: 48.9,
+        description: 'Lunch',
+        transactionDate: '2026-08-03',
+      });
+    });
+
+    it('posts only the queue when the form was left blank', () => {
+      fill({ kind: 'CARD_CHARGE', creditCardId: CARD, description: 'Coffee' });
+      form.addToQueue();
+      form.onSubmit();
+
+      const req = http.expectOne(`${environment.apiUrl}/transactions/batch`);
+      expect(req.request.body.transactions).toHaveLength(1);
+    });
+
+    it('drops a removed row from the batch', () => {
+      fill({ kind: 'CARD_CHARGE', creditCardId: CARD, description: 'Coffee' });
+      form.addToQueue();
+      fill({ kind: 'CARD_CHARGE', creditCardId: CARD, description: 'Lunch' });
+      form.addToQueue();
+      form.removeFromQueue(form.queue()[0].key);
+      form.onSubmit();
+
+      const req = http.expectOne(`${environment.apiUrl}/transactions/batch`);
+      expect(
+        req.request.body.transactions.map((t: { description: string }) => t.description),
+      ).toEqual(['Lunch']);
     });
   });
 });

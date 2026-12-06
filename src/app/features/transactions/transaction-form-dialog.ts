@@ -58,6 +58,7 @@ import { CurrencyService } from '../bank-accounts/currency.service';
 import { CategoryService } from '../categories/category.service';
 import { CreditCardService } from '../credit-cards/credit-card.service';
 import { RecurrenceScopeDialog } from './recurrence-scope-dialog';
+import { QueuedTransaction, TransactionBatchList } from './transaction-batch-list';
 import { TransactionTemplateService } from './transaction-template.service';
 import { TransactionService } from './transaction.service';
 import { FormsModule } from '@angular/forms';
@@ -120,6 +121,7 @@ function filableKindOf(transaction: Transaction): FilableTransactionKind {
     PlanelyxDatePicker,
     FormsModule,
     RecurrenceScopeDialog,
+    TransactionBatchList,
   ],
   templateUrl: './transaction-form-dialog.html',
 })
@@ -171,6 +173,18 @@ export class TransactionFormDialog {
 
   protected readonly model = signal<TransactionFormModel>(empty());
 
+  /**
+   * Rows gathered with "add to list", filed together on submit.
+   *
+   * Batch mode lives in this dialog rather than on a screen of its own: a day's spending usually
+   * shares the date, the card and often the category, so the form keeps those between rows and
+   * only the amount and description are typed again.
+   */
+  protected readonly queue = signal<readonly QueuedTransaction[]>([]);
+  private nextQueueKey = 0;
+
+  protected readonly hasQueue = computed(() => this.queue().length > 0);
+
   protected readonly f = form(this.model, (path) => {
     required(path.kind);
 
@@ -206,6 +220,20 @@ export class TransactionFormDialog {
   });
 
   protected readonly isRecurring = computed(() => this.f.repeats().value() !== 'NONE');
+
+  /** A recurring rule is one template, not a row, so it has no place in a batch. */
+  protected readonly batchAvailable = computed(() => !this.editing() && !this.isRecurring());
+
+  protected readonly submitLabel = computed(() => {
+    if (this.editing()) {
+      return this.t('common.save');
+    }
+    return this.hasQueue()
+      ? this.t('transactions.batch.saveAll', {
+          count: this.queue().length + (this.formBlank() ? 0 : 1),
+        })
+      : this.t('common.create');
+  });
   protected readonly isInstallment = computed(() => this.f.repeats().value() === 'INSTALLMENT');
 
   protected readonly amountLabel = computed(() =>
@@ -303,6 +331,7 @@ export class TransactionFormDialog {
         this.paid.set(current?.paid ?? true);
         this.paidTouched.set(false);
         this.saving.set(false);
+        this.queue.set([]);
       });
     });
 
@@ -379,7 +408,123 @@ export class TransactionFormDialog {
       });
   }
 
+  /** Nothing typed for the next row — submit files the queue alone. */
+  protected formBlank(): boolean {
+    return this.f.amount().value() === null && this.f.description().value().trim() === '';
+  }
+
+  /**
+   * Moves the row being typed into the queue and clears only what differs between purchases.
+   * Kind, account or card, category, date and the paid tick all carry over to the next row.
+   */
+  protected addToQueue(): void {
+    if (!this.validate()) {
+      return;
+    }
+
+    const request = this.buildRequest();
+    this.queue.update((items) => [...items, this.toQueued(request)]);
+
+    this.f().reset({ ...this.model(), amount: null, description: '' });
+    this.f.amount().focusBoundControl();
+  }
+
+  protected removeFromQueue(key: number): void {
+    this.queue.update((items) => items.filter((item) => item.key !== key));
+  }
+
+  /** Throwing away typed rows deserves a second look; an empty form closes straight away. */
+  protected requestClose(): void {
+    if (!this.hasQueue()) {
+      this.visible.set(false);
+      return;
+    }
+
+    this.confirm.confirm({
+      header: this.t('transactions.batch.discardHeader'),
+      message: this.t('transactions.batch.discardMessage', { count: this.queue().length }),
+      icon: 'pi pi-exclamation-triangle',
+      acceptButtonProps: { label: this.t('transactions.batch.discard'), severity: 'danger' },
+      rejectButtonProps: { label: this.t('common.cancel'), severity: 'secondary', text: true },
+      accept: () => this.visible.set(false),
+    });
+  }
+
+  private validate(): boolean {
+    this.f().markAsTouched();
+    if (this.f().invalid()) {
+      this.f().errorSummary()[0]?.fieldTree?.().focusBoundControl();
+      return false;
+    }
+    return true;
+  }
+
+  /** The single-row POST body for whatever the form holds now. */
+  private buildRequest(): TransactionRequest {
+    const value = this.model();
+    return {
+      kind: value.kind,
+      bankAccountId: value.kind === 'CARD_CHARGE' ? null : value.bankAccountId,
+      creditCardId: value.kind === 'CARD_CHARGE' ? value.creditCardId : null,
+      categoryId: value.categoryId as Uuid,
+      amount: value.amount as Money,
+      transactionDate: value.transactionDate as IsoDate,
+      description: value.description.trim(),
+      paid: this.paidVisible() ? this.paid() : undefined,
+    };
+  }
+
+  private toQueued(request: TransactionRequest): QueuedTransaction {
+    const category = this.categories.byIdMap().get(request.categoryId);
+    const source = request.creditCardId
+      ? this.cards.byIdMap().get(request.creditCardId)?.name
+      : this.accounts.byIdMap().get(request.bankAccountId ?? '')?.name;
+
+    return {
+      key: this.nextQueueKey++,
+      request,
+      currency: this.currency(),
+      categoryName: category ? this.categories.displayName(category) : '—',
+      sourceName: source ?? '—',
+    };
+  }
+
+  private saveQueue(): void {
+    const requests = this.queue().map((item) => item.request);
+    if (!this.formBlank()) {
+      requests.push(this.buildRequest());
+    }
+
+    this.saving.set(true);
+    this.service
+      .createBatch(requests)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (created) => {
+          this.saving.set(false);
+          this.messages.add({
+            severity: 'success',
+            summary: this.t('transactions.batch.created', { count: created.length }),
+            life: 3000,
+          });
+          this.queue.set([]);
+          this.visible.set(false);
+          this.saved.emit();
+          this.invoice.reload();
+          this.cards.reload();
+        },
+        error: () => this.saving.set(false),
+      });
+  }
+
   protected onSubmit(): void {
+    if (this.hasQueue()) {
+      if (this.formBlank() || this.validate()) {
+        this.saveQueue();
+      }
+      return;
+    }
+
     this.f().markAsTouched();
     if (this.f().invalid()) {
       this.f().errorSummary()[0]?.fieldTree?.().focusBoundControl();
@@ -433,17 +578,7 @@ export class TransactionFormDialog {
 
             totalOccurrences: value.repeats === 'FIXED_INDEFINITE' ? null : value.totalOccurrences,
           } satisfies TransactionTemplateRequest)
-        : this.service.create({
-            kind: value.kind,
-
-            bankAccountId: value.kind === 'CARD_CHARGE' ? null : value.bankAccountId,
-            creditCardId: value.kind === 'CARD_CHARGE' ? value.creditCardId : null,
-            categoryId: value.categoryId as Uuid,
-            amount,
-            transactionDate: value.transactionDate as IsoDate,
-            description: value.description.trim(),
-            paid: this.paidVisible() ? this.paid() : undefined,
-          } satisfies TransactionRequest);
+        : this.service.create(this.buildRequest());
 
     this.saving.set(true);
     call.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({

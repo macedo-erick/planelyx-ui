@@ -379,7 +379,19 @@
     "ruleCreatedDetail": "The transactions it generates are now in your list.",
     "paid": "Paid",
     "paidHint": "Only a reminder. The amount is already deducted from the balance; ticking it changes no figure.",
-    "unpaid": "to pay"
+    "unpaid": "to pay",
+    "batch": {
+      "add": "Add another",
+      "addHint": "Keeps this entry and carries the date, card and category over to the next one.",
+      "listLabel": "Entries in the list",
+      "queued": "{{count}} in the list",
+      "remove": "Remove {{description}} from the list",
+      "saveAll": "Save {{count}}",
+      "created": "{{count}} transactions created",
+      "discardHeader": "Discard the list?",
+      "discardMessage": "The {{count}} entries in the list have not been saved yet and will be lost.",
+      "discard": "Discard"
+    }
   },
   "recurring": {
     "header": "Recurring rules",
