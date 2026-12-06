@@ -35,6 +35,11 @@ export interface TransactionRequest {
   paid?: boolean;
 }
 
+/** `POST /api/transactions/batch` — several requests filed at once, all or nothing. */
+export interface TransactionBatchRequest {
+  transactions: TransactionRequest[];
+}
+
 /** PUT takes a deliberately narrower payload than POST. */
 export interface TransactionUpdateRequest {
   categoryId: Uuid;

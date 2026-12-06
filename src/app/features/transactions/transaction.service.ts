@@ -8,6 +8,7 @@ import { TransactionScope } from '../../shared/models/enums';
 import { emptyPage, PageResponse } from '../../shared/models/page';
 import {
   Transaction,
+  TransactionBatchRequest,
   TransactionFilters,
   TransactionRequest,
   TransactionSummary,
@@ -58,6 +59,15 @@ export class TransactionService {
 
   create(request: TransactionRequest): Observable<Transaction> {
     return this.http.post<Transaction>(this.baseUrl, request).pipe(tap(() => this.reload()));
+  }
+
+  /** Files every request in one call; the API writes all of them or none. */
+  createBatch(transactions: TransactionRequest[]): Observable<Transaction[]> {
+    return this.http
+      .post<Transaction[]>(`${this.baseUrl}/batch`, {
+        transactions,
+      } satisfies TransactionBatchRequest)
+      .pipe(tap(() => this.reload()));
   }
 
   /** PUT accepts a narrower payload — kind and the account/card link are immutable. */

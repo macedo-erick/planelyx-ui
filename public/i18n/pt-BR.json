@@ -379,7 +379,19 @@
     "ruleCreatedDetail": "As transações geradas por ela já estão na sua lista.",
     "paid": "Paga",
     "paidHint": "Só um lembrete. O valor já está descontado do saldo, marcar não muda nenhuma cifra.",
-    "unpaid": "a pagar"
+    "unpaid": "a pagar",
+    "batch": {
+      "add": "Adicionar outra",
+      "addHint": "Guarda este lançamento e mantém data, cartão e categoria para o próximo.",
+      "listLabel": "Lançamentos na lista",
+      "queued": "{{count}} na lista",
+      "remove": "Remover {{description}} da lista",
+      "saveAll": "Salvar {{count}}",
+      "created": "{{count}} transações criadas",
+      "discardHeader": "Descartar a lista?",
+      "discardMessage": "Os {{count}} lançamentos na lista ainda não foram salvos e serão perdidos.",
+      "discard": "Descartar"
+    }
   },
   "recurring": {
     "header": "Recorrências",
